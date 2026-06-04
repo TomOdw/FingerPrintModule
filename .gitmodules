@@ -1,0 +1,3 @@
+[submodule "sub/r503"]
+	path = sub/r503
+	url = https://github.com/TomOdw/r503.git
