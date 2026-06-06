@@ -86,6 +86,11 @@ static void     run_scan_fingerprint(void);
 static void     run_delete_fingerprint(void);
 static void     run_delete_all(void);
 static void     run_led_test(void);
+static void     run_add_fingerprint_meta(void);
+static void     run_scan_fingerprint_meta(void);
+static void     run_list_fingerprints(void);
+static void     run_edit_fingerprint_meta(void);
+static void     run_delete_by_uuid(void);
 
 /******************************************************************************/
 /*** UART callbacks                                                           */
@@ -97,7 +102,7 @@ static fpm_RC_t uart_write_bytes(const uint8_t *const i_buf,
   ssize_t written = write(s_serial_fd, i_buf, (size_t)i_buf_size);
   if (written < 0 || (uint32_t)written != i_buf_size)
   {
-    return FPM_RC_ERR_UART_TX;
+    return FPM_RC_ERR_COMMUNICATION;
   }
   return FPM_RC_OK;
 }
@@ -124,23 +129,23 @@ static fpm_RC_t uart_read_bytes(uint8_t *const o_buf,
     int ret = select(s_serial_fd + 1, &readfds, NULL, NULL, &tv);
     if (ret < 0)
     {
-      return FPM_RC_ERR_UART_RX;
+      return FPM_RC_ERR_COMMUNICATION;
     }
     if (ret == 0)
     {
       /* Timeout elapsed before any byte arrived */
-      return FPM_RC_ERR_UART_TIMEOUT;
+      return FPM_RC_ERR_COMMUNICATION;
     }
 
     ssize_t n = read(s_serial_fd, o_buf + total, (size_t)(i_buf_size - total));
     if (n < 0)
     {
-      return FPM_RC_ERR_UART_RX;
+      return FPM_RC_ERR_COMMUNICATION;
     }
     if (n == 0)
     {
       /* select() said ready but read returned 0 — treat as timeout */
-      return FPM_RC_ERR_UART_TIMEOUT;
+      return FPM_RC_ERR_COMMUNICATION;
     }
 
     total += (uint32_t)n;
@@ -255,11 +260,8 @@ static void print_err(const char *i_prefix, fpm_RC_t i_rc)
   case FPM_RC_NOT_INITIALIZED:  detail = "not initialized";     break;
   case FPM_RC_NO_FINGER:        detail = "no finger detected";  break;
   case FPM_RC_NO_MATCH:         detail = "no match found";      break;
-  case FPM_RC_ERR_UART_TX:      detail = "UART TX error";       break;
-  case FPM_RC_ERR_UART_RX:      detail = "UART RX error";       break;
-  case FPM_RC_ERR_UART_TIMEOUT: detail = "UART timeout";        break;
-  case FPM_RC_ERR_PROTOCOL:     detail = "protocol error";      break;
-  case FPM_RC_ERR_SENSOR:       detail = "sensor error";        break;
+  case FPM_RC_ERR_COMMUNICATION: detail = "communication error"; break;
+  case FPM_RC_ERR_SENSOR:        detail = "sensor error";        break;
   default:                      detail = "unknown error";       break;
   }
   printf(ESC_RED ESC_BOLD "  ✗ " ESC_RESET ESC_RED "%s: %s" ESC_RESET "\n",
@@ -339,7 +341,7 @@ static void run_add_fingerprint(void)
   print_ok("Second scan captured.");
 
   /* — Commit — */
-  printf("  Generating template...\n");
+  printf("  Generating fingerprint...\n");
   rc = fpm_enroll_commit(&id);
   if (rc != FPM_RC_OK)
   {
@@ -532,6 +534,207 @@ static void run_led_test(void)
 }
 /******************************************************************************/
 
+static void run_add_fingerprint_meta(void)
+{
+  fpm_RC_t         rc;
+  uint16_t         id = 0;
+  fpm_fingerprint_meta_t meta = {0};
+  unsigned int     val = 0;
+
+  /* — Scan 1 — */
+  fpm_set_led(FPM_LED_AWAITING_FINGER);
+  printf("\n");
+  printf(ESC_YELLOW "  Place finger on sensor and press Enter to proceed..." ESC_RESET);
+  fflush(stdout);
+  wait_for_enter();
+
+  fpm_set_led(FPM_LED_SCANNING);
+  printf("  Scanning (1/2)...\n");
+  rc = fpm_enroll_scan(1);
+  if (rc != FPM_RC_OK)
+  {
+    fpm_set_led(FPM_LED_ERROR_1);
+    print_err("First scan failed", rc);
+    return;
+  }
+  fpm_set_led(FPM_LED_OP_SUCCESS);
+  print_ok("First scan captured.");
+
+  /* — Scan 2 — */
+  fpm_set_led(FPM_LED_AWAITING_FINGER);
+  printf("\n");
+  printf(ESC_YELLOW "  Remove finger, place it again and press Enter to proceed..." ESC_RESET);
+  fflush(stdout);
+  wait_for_enter();
+
+  fpm_set_led(FPM_LED_SCANNING);
+  printf("  Scanning (2/2)...\n");
+  rc = fpm_enroll_scan(2);
+  if (rc != FPM_RC_OK)
+  {
+    fpm_set_led(FPM_LED_ERROR_1);
+    print_err("Second scan failed", rc);
+    return;
+  }
+  print_ok("Second scan captured.");
+
+  /* — Commit — */
+  printf("  Generating fingerprint...\n");
+  rc = fpm_enroll_commit(&id);
+  if (rc != FPM_RC_OK)
+  {
+    fpm_set_led(FPM_LED_ERROR_1);
+    print_err("Enrollment failed", rc);
+    return;
+  }
+  print_ok("Fingerprint stored.");
+
+  /* — Metadata — */
+  printf("\n");
+  printf("  Function code (0-31):  "); if (scanf("%u", &val) == 1) { meta.function_code = (uint8_t)(val & 0x1Fu); } wait_for_enter();
+  printf("  Finger ID     (0-15):  "); if (scanf("%u", &val) == 1) { meta.finger_id     = (uint8_t)(val & 0x0Fu); } wait_for_enter();
+  printf("  UUID          (0-127): "); if (scanf("%u", &val) == 1) { meta.uuid          = (uint8_t)(val & 0x7Fu); } wait_for_enter();
+
+  rc = fpm_write_fingerprint_meta(id, &meta);
+  if (rc != FPM_RC_OK)
+  {
+    fpm_set_led(FPM_LED_ERROR_1);
+    print_err("Writing metadata failed", rc);
+    return;
+  }
+  fpm_set_led(FPM_LED_OP_SUCCESS);
+  printf(ESC_GREEN ESC_BOLD "  ✓ " ESC_RESET ESC_GREEN
+         "Stored at ID: %u  (func=%u  finger=%u  uuid=%u)" ESC_RESET "\n",
+         (unsigned)id, (unsigned)meta.function_code,
+         (unsigned)meta.finger_id, (unsigned)meta.uuid);
+}
+/******************************************************************************/
+
+static void run_scan_fingerprint_meta(void)
+{
+  uint16_t            id    = 0;
+  uint16_t            score = 0;
+  fpm_fingerprint_meta_t meta  = {0};
+
+  fpm_set_led(FPM_LED_AWAITING_FINGER);
+  printf("\n");
+  printf(ESC_YELLOW "  Place finger on sensor and press Enter to proceed..." ESC_RESET);
+  fflush(stdout);
+  wait_for_enter();
+
+  fpm_set_led(FPM_LED_SCANNING);
+  printf("  Scanning...\n");
+  fpm_RC_t rc = fpm_scan_fingerprint(&id, &score);
+
+  if (rc == FPM_RC_NO_MATCH)
+  {
+    fpm_set_led(FPM_LED_SCAN_FAILED);
+    printf(ESC_YELLOW "  No match found." ESC_RESET "\n");
+    return;
+  }
+  if (rc != FPM_RC_OK)
+  {
+    fpm_set_led(FPM_LED_ERROR_1);
+    print_err("Scan failed", rc);
+    return;
+  }
+  fpm_set_led(FPM_LED_SCAN_SUCCESS);
+  rc = fpm_read_fingerprint_meta(id, &meta);
+  if (rc != FPM_RC_OK)
+  {
+    printf(ESC_GREEN ESC_BOLD "  ✓ " ESC_RESET ESC_GREEN
+           "Match — ID: %u  score: %u  (no metadata)" ESC_RESET "\n",
+           (unsigned)id, (unsigned)score);
+    return;
+  }
+  printf(ESC_GREEN ESC_BOLD "  ✓ " ESC_RESET ESC_GREEN
+         "Match — ID: %u  score: %u  func: %u  finger: %u  uuid: %u"
+         ESC_RESET "\n",
+         (unsigned)id, (unsigned)score,
+         (unsigned)meta.function_code, (unsigned)meta.finger_id,
+         (unsigned)meta.uuid);
+}
+/******************************************************************************/
+
+static void run_list_fingerprints(void)
+{
+  static fpm_fingerprint_entry_t entries[256];
+  uint16_t count = 0;
+
+  printf("\n  Reading notepad...\n");
+  fpm_RC_t rc = fpm_list_fingerprints(entries, 256, &count);
+  if (rc != FPM_RC_OK)
+  {
+    print_err("List failed", rc);
+    return;
+  }
+  if (count == 0)
+  {
+    printf(ESC_DIM "  No metadata entries found." ESC_RESET "\n");
+    return;
+  }
+
+  printf(ESC_BOLD "  %-6s %-10s %-10s %-6s" ESC_RESET "\n",
+         "ID", "FuncCode", "FingerID", "UUID");
+  printf(ESC_DIM "  ──────────────────────────────────" ESC_RESET "\n");
+  for (uint16_t i = 0; i < count; i++)
+  {
+    printf("  %-6u %-10u %-10u %-6u\n",
+           (unsigned)entries[i].id,
+           (unsigned)entries[i].meta.function_code,
+           (unsigned)entries[i].meta.finger_id,
+           (unsigned)entries[i].meta.uuid);
+  }
+  printf(ESC_DIM "  %u entr%s total." ESC_RESET "\n",
+         (unsigned)count, count == 1 ? "y" : "ies");
+}
+/******************************************************************************/
+
+static void run_edit_fingerprint_meta(void)
+{
+  unsigned int        id  = 0;
+  unsigned int        val = 0;
+  fpm_fingerprint_meta_t meta = {0};
+
+  printf("\n  Fingerprint ID to edit: ");
+  if (scanf("%u", &id) != 1) { wait_for_enter(); return; }
+  wait_for_enter();
+
+  printf("  Function code (0-31):  "); if (scanf("%u", &val) == 1) { meta.function_code = (uint8_t)(val & 0x1Fu); } wait_for_enter();
+  printf("  Finger ID     (0-15):  "); if (scanf("%u", &val) == 1) { meta.finger_id     = (uint8_t)(val & 0x0Fu); } wait_for_enter();
+  printf("  UUID          (0-127): "); if (scanf("%u", &val) == 1) { meta.uuid          = (uint8_t)(val & 0x7Fu); } wait_for_enter();
+
+  fpm_RC_t rc = fpm_write_fingerprint_meta((uint16_t)id, &meta);
+  if (rc != FPM_RC_OK)
+  {
+    print_err("Edit failed", rc);
+    return;
+  }
+  print_ok("Metadata updated.");
+}
+/******************************************************************************/
+
+static void run_delete_by_uuid(void)
+{
+  unsigned int uuid = 0;
+
+  printf("\n  UUID to delete (0-127): ");
+  if (scanf("%u", &uuid) != 1) { wait_for_enter(); return; }
+  wait_for_enter();
+
+  fpm_set_led(FPM_LED_SCANNING);
+  fpm_RC_t rc = fpm_delete_by_uuid((uint8_t)(uuid & 0x7Fu));
+  if (rc != FPM_RC_OK)
+  {
+    fpm_set_led(FPM_LED_ERROR_1);
+    print_err("Delete by UUID failed", rc);
+    return;
+  }
+  fpm_set_led(FPM_LED_OP_SUCCESS);
+  print_ok("Done.");
+}
+/******************************************************************************/
+
 /******************************************************************************/
 /*** Entry point                                                              */
 /******************************************************************************/
@@ -574,13 +777,18 @@ int main(int argc, char *argv[])
     fpm_set_led(FPM_LED_OFF);
     print_header(port);
 
-    printf(ESC_BOLD "  [1]" ESC_RESET "  Test sensor communication\n");
-    printf(ESC_BOLD "  [2]" ESC_RESET "  Add fingerprint\n");
-    printf(ESC_BOLD "  [3]" ESC_RESET "  Scan fingerprint\n");
-    printf(ESC_BOLD "  [4]" ESC_RESET "  Delete fingerprint by ID\n");
-    printf(ESC_BOLD "  [5]" ESC_RESET "  Delete all fingerprints\n");
-    printf(ESC_BOLD "  [6]" ESC_RESET "  LED notification test\n");
-    printf(ESC_BOLD "  [0]" ESC_RESET "  Exit\n");
+    printf(ESC_BOLD "   [1]" ESC_RESET "  Test sensor communication\n");
+    printf(ESC_BOLD "   [2]" ESC_RESET "  Add fingerprint\n");
+    printf(ESC_BOLD "   [3]" ESC_RESET "  Add fingerprint with metadata\n");
+    printf(ESC_BOLD "   [4]" ESC_RESET "  Scan fingerprint\n");
+    printf(ESC_BOLD "   [5]" ESC_RESET "  Scan fingerprint + metadata\n");
+    printf(ESC_BOLD "   [6]" ESC_RESET "  List all fingerprints\n");
+    printf(ESC_BOLD "   [7]" ESC_RESET "  Edit fingerprint metadata\n");
+    printf(ESC_BOLD "   [8]" ESC_RESET "  Delete fingerprint by ID\n");
+    printf(ESC_BOLD "   [9]" ESC_RESET "  Delete all fingerprints\n");
+    printf(ESC_BOLD "  [10]" ESC_RESET "  Delete by UUID\n");
+    printf(ESC_BOLD "  [11]" ESC_RESET "  LED notification test\n");
+    printf(ESC_BOLD "   [0]" ESC_RESET "  Exit\n");
     printf("\n" ESC_YELLOW ESC_BOLD "  > " ESC_RESET);
 
     if (scanf("%d", &choice) != 1)
@@ -593,12 +801,17 @@ int main(int argc, char *argv[])
 
     switch (choice)
     {
-    case 1: run_test_communication(); break;
-    case 2: run_add_fingerprint();    break;
-    case 3: run_scan_fingerprint();   break;
-    case 4: run_delete_fingerprint(); break;
-    case 5: run_delete_all();         break;
-    case 6: run_led_test();           break;
+    case 1:  run_test_communication();    break;
+    case 2:  run_add_fingerprint();       break;
+    case 3:  run_add_fingerprint_meta();  break;
+    case 4:  run_scan_fingerprint();      break;
+    case 5:  run_scan_fingerprint_meta(); break;
+    case 6:  run_list_fingerprints();        break;
+    case 7:  run_edit_fingerprint_meta();    break;
+    case 8:  run_delete_fingerprint();    break;
+    case 9:  run_delete_all();            break;
+    case 10: run_delete_by_uuid();        break;
+    case 11: run_led_test();              break;
     case 0:
       fpm_set_led(FPM_LED_OFF);
       printf("\n  " ESC_CYAN "Bye." ESC_RESET "\n\n");
@@ -608,7 +821,7 @@ int main(int argc, char *argv[])
       break;
     }
 
-    if (choice != 0 && choice != 6)
+    if (choice != 0 && choice != 11 && choice != -1)
     {
       printf("\n" ESC_DIM "  Press Enter to return to menu..." ESC_RESET);
       wait_for_enter();

@@ -21,6 +21,17 @@
 #include <stddef.h> /* wchar_t */
 
 /******************************************************************************/
+/*** Defines                                                                  */
+/******************************************************************************/
+/**
+ * @brief Highest fingerprint ID for which metadata storage is supported
+ *
+ * The active sensor driver determines where and how metadata is persisted.
+ * All metadata functions reject IDs above this value.
+ */
+#define FPM_META_MAX_ID ((uint16_t)255)
+
+/******************************************************************************/
 /*** Types                                                                    */
 /******************************************************************************/
 
@@ -34,13 +45,10 @@ typedef enum
   FPM_RC_INVALID_ARG,      /**< Invalid function argument */
   FPM_RC_INVALID_CFG,      /**< Invalid configuration struct */
   FPM_RC_NOT_INITIALIZED,  /**< Library not initialized */
-  FPM_RC_NO_FINGER,        /**< No finger detected on the sensor */
-  FPM_RC_NO_MATCH,         /**< No matching fingerprint found */
-  FPM_RC_ERR_UART_TX,      /**< Error during UART transmission */
-  FPM_RC_ERR_UART_RX,      /**< Error during UART reception */
-  FPM_RC_ERR_UART_TIMEOUT, /**< Timeout during UART reception */
-  FPM_RC_ERR_PROTOCOL,     /**< Sensor protocol error */
-  FPM_RC_ERR_SENSOR,       /**< Sensor reported an internal error */
+  FPM_RC_NO_FINGER,         /**< No finger detected on the sensor */
+  FPM_RC_NO_MATCH,          /**< No matching fingerprint found */
+  FPM_RC_ERR_COMMUNICATION, /**< Sensor communication failure (UART TX / RX / timeout) */
+  FPM_RC_ERR_SENSOR,        /**< Sensor reported a processing error */
 } fpm_RC_t;
 
 /**
@@ -55,8 +63,8 @@ typedef enum
  * @param i_buf      Pointer to the data to send
  * @param i_buf_size Number of bytes to send
  *
- * @retval FPM_RC_ERR_UART_TX on transmission error
- * @retval FPM_RC_OK          on success
+ * @retval FPM_RC_ERR_COMMUNICATION on transmission error
+ * @retval FPM_RC_OK               on success
  */
 typedef fpm_RC_t (*fpm_uart_write_bytes_func_t)(const uint8_t *const i_buf,
                                                 const uint32_t i_buf_size);
@@ -71,8 +79,7 @@ typedef fpm_RC_t (*fpm_uart_write_bytes_func_t)(const uint8_t *const i_buf,
  * @param i_buf_size   Size of o_buf in bytes
  * @param o_bytes_read Pointer to store the number of bytes actually read
  *
- * @retval FPM_RC_ERR_UART_RX      on reception error
- * @retval FPM_RC_ERR_UART_TIMEOUT on timeout
+ * @retval FPM_RC_ERR_COMMUNICATION on reception error or timeout
  * @retval FPM_RC_OK               on success
  */
 typedef fpm_RC_t (*fpm_uart_read_bytes_func_t)(uint8_t *const o_buf,
@@ -99,6 +106,28 @@ typedef struct
   const fpm_logging_func_t          logging_func;     /**< Optional logging function, can be NULL */
   const void *const                 sensor_cfg;       /**< Optional sensor-specific config, can be NULL (uses sensor defaults) */
 } fpm_cfg_t;
+
+/**
+ * @brief Metadata stored alongside each enrolled fingerprint
+ *
+ * The active sensor driver is responsible for persisting and retrieving these
+ * fields. All fields are unsigned and limited to their respective bit widths.
+ */
+typedef struct
+{
+  uint8_t function_code; /**< Application-defined function code (5 bits, 0–31) */
+  uint8_t finger_id;     /**< Finger identifier (4 bits, 0–15) */
+  uint8_t uuid;          /**< User / entity UUID (7 bits, 0–127) */
+} fpm_fingerprint_meta_t;
+
+/**
+ * @brief Single entry returned by fpm_list_fingerprints()
+ */
+typedef struct
+{
+  uint16_t            id;   /**< Storage slot index */
+  fpm_fingerprint_meta_t meta;        /**< Associated metadata */
+} fpm_fingerprint_entry_t;
 
 /**
  * @brief LED feedback states
@@ -137,10 +166,11 @@ typedef enum
  *
  * @param i_cfg Pointer to the fpm configuration
  *
- * @retval FPM_RC_INVALID_ARG if i_cfg is NULL
- * @retval FPM_RC_INVALID_CFG if the configuration is invalid
- * @retval FPM_RC_ERR_PROTOCOL on sensor communication error during init
- * @retval FPM_RC_OK           on success
+ * @retval FPM_RC_INVALID_ARG      if i_cfg is NULL
+ * @retval FPM_RC_INVALID_CFG      if the configuration is invalid
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure during init
+ * @retval FPM_RC_ERR_SENSOR        on unexpected sensor response during init
+ * @retval FPM_RC_OK                on success
  */
 fpm_RC_t fpm_init(const fpm_cfg_t *const i_cfg);
 
@@ -148,10 +178,10 @@ fpm_RC_t fpm_init(const fpm_cfg_t *const i_cfg);
 /**
  * @brief Test sensor communication by sending a handshake and checking the sensor
  *
- * @retval FPM_RC_NOT_INITIALIZED if the library is not initialized
- * @retval FPM_RC_ERR_SENSOR      if the sensor hardware is not operational
- * @retval FPM_RC_ERR_PROTOCOL    on unexpected sensor response
- * @retval FPM_RC_OK              on success
+ * @retval FPM_RC_NOT_INITIALIZED   if the library is not initialized
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure
+ * @retval FPM_RC_ERR_SENSOR        if the sensor hardware is not operational
+ * @retval FPM_RC_OK                on success
  */
 fpm_RC_t fpm_test_communication(void);
 
@@ -164,26 +194,28 @@ fpm_RC_t fpm_test_communication(void);
  *
  * @param i_scan_num Scan index: 1 = first scan, 2 = second scan
  *
- * @retval FPM_RC_INVALID_ARG     if i_scan_num is not 1 or 2
- * @retval FPM_RC_NOT_INITIALIZED if the library is not initialized
- * @retval FPM_RC_ERR_PROTOCOL    on unexpected sensor response
- * @retval FPM_RC_OK              on success (image captured)
+ * @retval FPM_RC_INVALID_ARG      if i_scan_num is not 1 or 2
+ * @retval FPM_RC_NOT_INITIALIZED  if the library is not initialized
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure
+ * @retval FPM_RC_ERR_SENSOR        on unexpected sensor response
+ * @retval FPM_RC_OK                on success (image captured)
  */
 fpm_RC_t fpm_enroll_scan(uint8_t i_scan_num);
 
 /******************************************************************************/
 /**
- * @brief Generate a template from the two enrollment scans and store it
+ * @brief Process the two enrollment scans and store the result
  *
  * Must be called after two successful fpm_enroll_scan() calls.
- * The assigned flash slot index is returned via o_id.
+ * The assigned storage slot index is returned via o_id.
  *
- * @param o_id Pointer to store the assigned template slot index
+ * @param o_id Pointer to store the assigned storage slot index
  *
- * @retval FPM_RC_INVALID_ARG     if o_id is NULL
- * @retval FPM_RC_NOT_INITIALIZED if the library is not initialized
- * @retval FPM_RC_ERR_PROTOCOL    on unexpected sensor response or mismatched scans
- * @retval FPM_RC_OK              on success
+ * @retval FPM_RC_INVALID_ARG      if o_id is NULL
+ * @retval FPM_RC_NOT_INITIALIZED  if the library is not initialized
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure
+ * @retval FPM_RC_ERR_SENSOR        if the sensor could not combine the two scans
+ * @retval FPM_RC_OK                on success
  */
 fpm_RC_t fpm_enroll_commit(uint16_t *const o_id);
 
@@ -192,44 +224,125 @@ fpm_RC_t fpm_enroll_commit(uint16_t *const o_id);
  * @brief Scan a finger and search the flash library for a match
  *
  * Blocks until a finger is detected. On a successful match, the matching
- * template slot index and match score are written to the output pointers.
+ * storage slot index and match score are written to the output pointers.
  *
- * @param o_id    Pointer to store the matched template slot index
+ * @param o_id    Pointer to store the matched fingerprint's slot index
  * @param o_score Pointer to store the match score
  *
- * @retval FPM_RC_INVALID_ARG     if o_id or o_score is NULL
- * @retval FPM_RC_NOT_INITIALIZED if the library is not initialized
- * @retval FPM_RC_NO_MATCH        if no matching fingerprint was found
- * @retval FPM_RC_ERR_PROTOCOL    on unexpected sensor response
- * @retval FPM_RC_OK              on success (match found)
+ * @retval FPM_RC_INVALID_ARG      if o_id or o_score is NULL
+ * @retval FPM_RC_NOT_INITIALIZED  if the library is not initialized
+ * @retval FPM_RC_NO_MATCH         if no matching fingerprint was found
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure
+ * @retval FPM_RC_ERR_SENSOR        on unexpected sensor response
+ * @retval FPM_RC_OK                on success (match found)
  */
 fpm_RC_t fpm_scan_fingerprint(uint16_t *const o_id, uint16_t *const o_score);
 
 /******************************************************************************/
 /**
- * @brief Delete one fingerprint template from the flash library
+ * @brief Write (or overwrite) the metadata stored for a fingerprint slot
  *
- * @param i_id Flash slot index of the template to delete
+ * Called after fpm_enroll_commit() to attach metadata, or standalone to update
+ * existing metadata. The storage backend is determined by the active sensor driver.
  *
- * @retval FPM_RC_NOT_INITIALIZED if the library is not initialized
- * @retval FPM_RC_ERR_SENSOR      if the sensor failed to delete the template
- * @retval FPM_RC_ERR_PROTOCOL    on unexpected sensor response
- * @retval FPM_RC_OK              on success
+ * @param i_id   Fingerprint slot index (must be <= FPM_META_MAX_ID)
+ * @param i_meta Pointer to the metadata to write
+ *
+ * @retval FPM_RC_INVALID_ARG      if i_id > FPM_META_MAX_ID or i_meta is NULL
+ * @retval FPM_RC_NOT_INITIALIZED  if the library is not initialized
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure
+ * @retval FPM_RC_ERR_SENSOR        on unexpected sensor response
+ * @retval FPM_RC_OK                on success
+ */
+fpm_RC_t fpm_write_fingerprint_meta(uint16_t i_id,
+                                  const fpm_fingerprint_meta_t *const i_meta);
+
+/******************************************************************************/
+/**
+ * @brief Read the metadata stored for a fingerprint slot
+ *
+ * Called after fpm_scan_fingerprint() to fetch the matched fingerprint's metadata,
+ * or standalone for any known fingerprint ID.
+ *
+ * @param i_id   Fingerprint slot index (must be <= FPM_META_MAX_ID)
+ * @param o_meta Pointer to store the read metadata
+ *
+ * @retval FPM_RC_INVALID_ARG      if i_id > FPM_META_MAX_ID or o_meta is NULL
+ * @retval FPM_RC_NOT_INITIALIZED  if the library is not initialized
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure
+ * @retval FPM_RC_ERR_SENSOR        on unexpected sensor response
+ * @retval FPM_RC_OK                on success
+ */
+fpm_RC_t fpm_read_fingerprint_meta(uint16_t i_id,
+                                 fpm_fingerprint_meta_t *const o_meta);
+
+/******************************************************************************/
+/**
+ * @brief List all enrolled fingerprints
+ *
+ * Queries the sensor for all occupied storage slots and retrieves any stored
+ * metadata for each. Every occupied slot produces one entry in ascending ID
+ * order; fingerprints enrolled without metadata have all meta fields set to zero.
+ *
+ * @param o_entries     Buffer to receive the entries
+ * @param i_max_entries Capacity of o_entries
+ * @param o_count       Pointer to store the number of entries written
+ *
+ * @retval FPM_RC_INVALID_ARG      if o_entries or o_count is NULL
+ * @retval FPM_RC_NOT_INITIALIZED  if the library is not initialized
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure
+ * @retval FPM_RC_ERR_SENSOR       on unexpected sensor response
+ * @retval FPM_RC_OK               on success
+ */
+fpm_RC_t fpm_list_fingerprints(fpm_fingerprint_entry_t *const o_entries,
+                             uint16_t i_max_entries,
+                             uint16_t *const o_count);
+
+/******************************************************************************/
+/**
+ * @brief Delete one stored fingerprint from the flash library
+ *
+ * Also clears any stored metadata for that fingerprint if supported by the driver.
+ *
+ * @param i_id Storage slot index of the fingerprint to delete
+ *
+ * @retval FPM_RC_NOT_INITIALIZED   if the library is not initialized
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure
+ * @retval FPM_RC_ERR_SENSOR        if the sensor failed to delete the fingerprint
+ * @retval FPM_RC_OK                on success
  */
 fpm_RC_t fpm_delete_fingerprint(uint16_t i_id);
 
 /******************************************************************************/
 /**
- * @brief Delete all fingerprint templates from the flash library
+ * @brief Delete all stored fingerprints from the flash library
  *
- * @warning Destructive — all stored templates are permanently erased.
+ * Also clears all stored metadata if supported by the driver.
  *
- * @retval FPM_RC_NOT_INITIALIZED if the library is not initialized
- * @retval FPM_RC_ERR_SENSOR      if the sensor failed to clear the library
- * @retval FPM_RC_ERR_PROTOCOL    on unexpected sensor response
- * @retval FPM_RC_OK              on success
+ * @warning Destructive — all stored fingerprints and metadata are permanently erased.
+ *
+ * @retval FPM_RC_NOT_INITIALIZED   if the library is not initialized
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure
+ * @retval FPM_RC_ERR_SENSOR        if the sensor failed to clear the library
+ * @retval FPM_RC_OK                on success
  */
 fpm_RC_t fpm_delete_all_fingerprints(void);
+
+/******************************************************************************/
+/**
+ * @brief Delete all fingerprints whose stored UUID matches i_uuid
+ *
+ * Searches all stored metadata for entries matching i_uuid, deletes each
+ * corresponding fingerprint from flash, and clears its metadata entry.
+ *
+ * @param i_uuid UUID to match (7 bits, 0–127)
+ *
+ * @retval FPM_RC_NOT_INITIALIZED   if the library is not initialized
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure
+ * @retval FPM_RC_ERR_SENSOR        on unexpected sensor response
+ * @retval FPM_RC_OK                on success (including when no entries matched)
+ */
+fpm_RC_t fpm_delete_by_uuid(uint8_t i_uuid);
 
 /******************************************************************************/
 /**
@@ -237,9 +350,10 @@ fpm_RC_t fpm_delete_all_fingerprints(void);
  *
  * @param i_state LED feedback state to display
  *
- * @retval FPM_RC_NOT_INITIALIZED if the library is not initialized
- * @retval FPM_RC_ERR_PROTOCOL    on unexpected sensor response
- * @retval FPM_RC_OK              on success
+ * @retval FPM_RC_NOT_INITIALIZED   if the library is not initialized
+ * @retval FPM_RC_ERR_COMMUNICATION on sensor communication failure
+ * @retval FPM_RC_ERR_SENSOR        on unexpected sensor response
+ * @retval FPM_RC_OK                on success
  */
 fpm_RC_t fpm_set_led(fpm_led_state_t i_state);
 

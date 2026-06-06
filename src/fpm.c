@@ -113,6 +113,52 @@ fpm_RC_t fpm_scan_fingerprint(uint16_t *const o_id, uint16_t *const o_score)
 }
 /******************************************************************************/
 
+fpm_RC_t fpm_write_fingerprint_meta(uint16_t i_id,
+                                  const fpm_fingerprint_meta_t *const i_meta)
+{
+  if (i_id > FPM_META_MAX_ID || i_meta == NULL)
+  {
+    return FPM_RC_INVALID_ARG;
+  }
+  if (s_cfg == NULL)
+  {
+    return FPM_RC_NOT_INITIALIZED;
+  }
+  return sd_write_fingerprint_meta(i_id, i_meta);
+}
+/******************************************************************************/
+
+fpm_RC_t fpm_read_fingerprint_meta(uint16_t i_id,
+                                 fpm_fingerprint_meta_t *const o_meta)
+{
+  if (i_id > FPM_META_MAX_ID || o_meta == NULL)
+  {
+    return FPM_RC_INVALID_ARG;
+  }
+  if (s_cfg == NULL)
+  {
+    return FPM_RC_NOT_INITIALIZED;
+  }
+  return sd_read_fingerprint_meta(i_id, o_meta);
+}
+/******************************************************************************/
+
+fpm_RC_t fpm_list_fingerprints(fpm_fingerprint_entry_t *const o_entries,
+                             uint16_t i_max_entries,
+                             uint16_t *const o_count)
+{
+  if (o_entries == NULL || o_count == NULL)
+  {
+    return FPM_RC_INVALID_ARG;
+  }
+  if (s_cfg == NULL)
+  {
+    return FPM_RC_NOT_INITIALIZED;
+  }
+  return sd_list_fingerprints(o_entries, i_max_entries, o_count);
+}
+/******************************************************************************/
+
 fpm_RC_t fpm_delete_fingerprint(uint16_t i_id)
 {
   if (s_cfg == NULL)
@@ -130,6 +176,16 @@ fpm_RC_t fpm_delete_all_fingerprints(void)
     return FPM_RC_NOT_INITIALIZED;
   }
   return sd_delete_all_fingerprints();
+}
+/******************************************************************************/
+
+fpm_RC_t fpm_delete_by_uuid(uint8_t i_uuid)
+{
+  if (s_cfg == NULL)
+  {
+    return FPM_RC_NOT_INITIALIZED;
+  }
+  return sd_delete_by_uuid(i_uuid);
 }
 /******************************************************************************/
 
