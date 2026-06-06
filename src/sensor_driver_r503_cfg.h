@@ -33,7 +33,7 @@
  * @{
  */
 /** @brief Default module address */
-#define FPM_R503_DEFAULT_ADDRESS  ((uint32_t)0xFFFFFFFF)
+#define FPM_R503_DEFAULT_ADDRESS ((uint32_t)0xFFFFFFFF)
 /** @brief Default module password */
 #define FPM_R503_DEFAULT_PASSWORD ((uint32_t)0x00000000)
 /** @} */

@@ -14,9 +14,9 @@
 /******************************************************************************/
 /*** Include files                                                            */
 /******************************************************************************/
-#include "fpm.h"            /* own header */
-#include "sensor_driver.h"  /* HAL interface */
-#include <stddef.h>         /* NULL */
+#include "fpm.h"           /* own header */
+#include "sensor_driver.h" /* HAL interface */
+#include <stddef.h>        /* NULL */
 
 /******************************************************************************/
 /*** Macros and Defines                                                       */
@@ -28,7 +28,14 @@
  *
  * @param x expression returning fpm_RC_t
  */
-#define RETURN_ON_ERR(x) {res = x; if (res != FPM_RC_OK){return res;}}
+#define RETURN_ON_ERR(x)  \
+  {                       \
+    res = x;              \
+    if (res != FPM_RC_OK) \
+    {                     \
+      return res;         \
+    }                     \
+  }
 
 /******************************************************************************/
 /*** Local variables                                                          */
@@ -114,7 +121,7 @@ fpm_RC_t fpm_scan_fingerprint(uint16_t *const o_id, uint16_t *const o_score)
 /******************************************************************************/
 
 fpm_RC_t fpm_write_fingerprint_meta(uint16_t i_id,
-                                  const fpm_fingerprint_meta_t *const i_meta)
+                                    const fpm_fingerprint_meta_t *const i_meta)
 {
   if (i_id > FPM_META_MAX_ID || i_meta == NULL)
   {
@@ -129,7 +136,7 @@ fpm_RC_t fpm_write_fingerprint_meta(uint16_t i_id,
 /******************************************************************************/
 
 fpm_RC_t fpm_read_fingerprint_meta(uint16_t i_id,
-                                 fpm_fingerprint_meta_t *const o_meta)
+                                   fpm_fingerprint_meta_t *const o_meta)
 {
   if (i_id > FPM_META_MAX_ID || o_meta == NULL)
   {
@@ -144,8 +151,8 @@ fpm_RC_t fpm_read_fingerprint_meta(uint16_t i_id,
 /******************************************************************************/
 
 fpm_RC_t fpm_list_fingerprints(fpm_fingerprint_entry_t *const o_entries,
-                             uint16_t i_max_entries,
-                             uint16_t *const o_count)
+                               uint16_t i_max_entries,
+                               uint16_t *const o_count)
 {
   if (o_entries == NULL || o_count == NULL)
   {

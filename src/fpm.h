@@ -40,11 +40,11 @@
  */
 typedef enum
 {
-  FPM_RC_OK = 0,           /**< Success */
-  FPM_RC_ERROR,            /**< Unknown / unspecified error */
-  FPM_RC_INVALID_ARG,      /**< Invalid function argument */
-  FPM_RC_INVALID_CFG,      /**< Invalid configuration struct */
-  FPM_RC_NOT_INITIALIZED,  /**< Library not initialized */
+  FPM_RC_OK = 0,            /**< Success */
+  FPM_RC_ERROR,             /**< Unknown / unspecified error */
+  FPM_RC_INVALID_ARG,       /**< Invalid function argument */
+  FPM_RC_INVALID_CFG,       /**< Invalid configuration struct */
+  FPM_RC_NOT_INITIALIZED,   /**< Library not initialized */
   FPM_RC_NO_FINGER,         /**< No finger detected on the sensor */
   FPM_RC_NO_MATCH,          /**< No matching fingerprint found */
   FPM_RC_ERR_COMMUNICATION, /**< Sensor communication failure (UART TX / RX / timeout) */
@@ -102,9 +102,9 @@ typedef void (*fpm_logging_func_t)(const wchar_t *i_msg);
 typedef struct
 {
   const fpm_uart_write_bytes_func_t uart_write_bytes; /**< UART write function */
-  const fpm_uart_read_bytes_func_t  uart_read_bytes;  /**< UART read function */
-  const fpm_logging_func_t          logging_func;     /**< Optional logging function, can be NULL */
-  const void *const                 sensor_cfg;       /**< Optional sensor-specific config, can be NULL (uses sensor defaults) */
+  const fpm_uart_read_bytes_func_t uart_read_bytes;   /**< UART read function */
+  const fpm_logging_func_t logging_func;              /**< Optional logging function, can be NULL */
+  const void *const sensor_cfg;                       /**< Optional sensor-specific config, can be NULL (uses sensor defaults) */
 } fpm_cfg_t;
 
 /**
@@ -125,8 +125,8 @@ typedef struct
  */
 typedef struct
 {
-  uint16_t            id;   /**< Storage slot index */
-  fpm_fingerprint_meta_t meta;        /**< Associated metadata */
+  uint16_t id;                 /**< Storage slot index */
+  fpm_fingerprint_meta_t meta; /**< Associated metadata */
 } fpm_fingerprint_entry_t;
 
 /**
@@ -255,7 +255,7 @@ fpm_RC_t fpm_scan_fingerprint(uint16_t *const o_id, uint16_t *const o_score);
  * @retval FPM_RC_OK                on success
  */
 fpm_RC_t fpm_write_fingerprint_meta(uint16_t i_id,
-                                  const fpm_fingerprint_meta_t *const i_meta);
+                                    const fpm_fingerprint_meta_t *const i_meta);
 
 /******************************************************************************/
 /**
@@ -274,7 +274,7 @@ fpm_RC_t fpm_write_fingerprint_meta(uint16_t i_id,
  * @retval FPM_RC_OK                on success
  */
 fpm_RC_t fpm_read_fingerprint_meta(uint16_t i_id,
-                                 fpm_fingerprint_meta_t *const o_meta);
+                                   fpm_fingerprint_meta_t *const o_meta);
 
 /******************************************************************************/
 /**
@@ -295,8 +295,8 @@ fpm_RC_t fpm_read_fingerprint_meta(uint16_t i_id,
  * @retval FPM_RC_OK               on success
  */
 fpm_RC_t fpm_list_fingerprints(fpm_fingerprint_entry_t *const o_entries,
-                             uint16_t i_max_entries,
-                             uint16_t *const o_count);
+                               uint16_t i_max_entries,
+                               uint16_t *const o_count);
 
 /******************************************************************************/
 /**

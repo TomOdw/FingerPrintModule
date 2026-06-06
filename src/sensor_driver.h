@@ -92,7 +92,7 @@ fpm_RC_t sd_scan_fingerprint(uint16_t *const o_id, uint16_t *const o_score);
  * @retval FPM_RC_OK           on success
  */
 fpm_RC_t sd_write_fingerprint_meta(uint16_t i_id,
-                                 const fpm_fingerprint_meta_t *const i_meta);
+                                   const fpm_fingerprint_meta_t *const i_meta);
 
 /******************************************************************************/
 /**
@@ -105,7 +105,7 @@ fpm_RC_t sd_write_fingerprint_meta(uint16_t i_id,
  * @retval FPM_RC_OK           on success
  */
 fpm_RC_t sd_read_fingerprint_meta(uint16_t i_id,
-                                fpm_fingerprint_meta_t *const o_meta);
+                                  fpm_fingerprint_meta_t *const o_meta);
 
 /******************************************************************************/
 /**
@@ -119,8 +119,8 @@ fpm_RC_t sd_read_fingerprint_meta(uint16_t i_id,
  * @retval FPM_RC_OK           on success
  */
 fpm_RC_t sd_list_fingerprints(fpm_fingerprint_entry_t *const o_entries,
-                            uint16_t i_max_entries,
-                            uint16_t *const o_count);
+                              uint16_t i_max_entries,
+                              uint16_t *const o_count);
 
 /******************************************************************************/
 /**
