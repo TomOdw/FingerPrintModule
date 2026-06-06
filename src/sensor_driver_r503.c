@@ -34,8 +34,16 @@
 /**
  * @brief Search start index and count used for fingerprint identification
  */
-#define SD_R503_SEARCH_START ((uint16_t)0)
-#define SD_R503_SEARCH_NUM   ((uint16_t)1000)
+#define SD_R503_SEARCH_START    ((uint16_t)0)
+#define SD_R503_SEARCH_NUM      ((uint16_t)1000) /**< Scan search range */
+
+/**
+ * @brief Notepad layout constants
+ */
+#define SD_R503_NOTEPAD_MAX_ID   ((uint16_t)255) /**< Highest ID in notepad range */
+#define SD_R503_NOTEPAD_PAGE_CNT ((uint8_t)16)   /**< Total notepad pages */
+#define SD_R503_NOTEPAD_PAGE_SZ  ((uint8_t)32)   /**< Bytes per notepad page */
+#define SD_R503_IDS_PER_PAGE     ((uint8_t)16)   /**< Template IDs stored per page */
 
 /**
  * @brief Flash speed value that approximates 500 ms on / 500 ms off per cycle
@@ -147,7 +155,17 @@ static r503_RC_t uart_write_wrapper(const uint8_t *const i_buf,
 static r503_RC_t uart_read_wrapper(uint8_t *const o_buf,
                                    const uint32_t i_buf_size,
                                    uint32_t *const o_bytes_read);
-static fpm_RC_t rc_map(r503_RC_t i_rc);
+static fpm_RC_t  rc_map(r503_RC_t i_rc);
+static void      notepad_encode(const fpm_fingerprint_meta_t *const i_meta,
+                                uint8_t o_buf[2]);
+static void      notepad_decode(const uint8_t i_buf[2],
+                                fpm_fingerprint_meta_t *const o_meta);
+static fpm_RC_t  notepad_clear_id(uint16_t i_id);
+static fpm_RC_t  notepad_write_id(uint16_t i_id,
+                                  const fpm_fingerprint_meta_t *const i_meta);
+static fpm_RC_t  notepad_read_id(uint16_t i_id,
+                                 fpm_fingerprint_meta_t *const o_meta);
+static fpm_RC_t  find_first_free_slot(uint16_t *const o_id);  /* used by sd_enroll_commit */
 
 /******************************************************************************/
 /*** Local function implementation                                            */
@@ -172,7 +190,7 @@ static r503_RC_t uart_read_wrapper(uint8_t *const o_buf,
   {
   case FPM_RC_OK:
     return R503_RC_OK;
-  case FPM_RC_ERR_UART_TIMEOUT:
+  case FPM_RC_ERR_COMMUNICATION:
     return R503_RC_ERR_UART_TIMEOUT;
   default:
     return R503_RC_ERR_UART_RX;
@@ -189,12 +207,100 @@ static fpm_RC_t rc_map(r503_RC_t i_rc)
   case R503_RC_INVALID_ARG:      return FPM_RC_INVALID_ARG;
   case R503_RC_INVALID_CFG:      return FPM_RC_INVALID_CFG;
   case R503_RC_NOT_INITIALIZED:  return FPM_RC_NOT_INITIALIZED;
-  case R503_RC_ERR_UART_TX:      return FPM_RC_ERR_UART_TX;
-  case R503_RC_ERR_UART_RX:      return FPM_RC_ERR_UART_RX;
-  case R503_RC_ERR_UART_TIMEOUT: return FPM_RC_ERR_UART_TIMEOUT;
-  case R503_RC_ERR_WRONG_PASSWORD: return FPM_RC_ERR_SENSOR;
-  default:                       return FPM_RC_ERR_PROTOCOL;
+  case R503_RC_ERR_UART_TX:        return FPM_RC_ERR_COMMUNICATION;
+  case R503_RC_ERR_UART_RX:        return FPM_RC_ERR_COMMUNICATION;
+  case R503_RC_ERR_UART_TIMEOUT:   return FPM_RC_ERR_COMMUNICATION;
+  case R503_RC_ERR_WRONG_PASSWORD: return FPM_RC_INVALID_CFG;
+  default:                         return FPM_RC_ERR_SENSOR;
   }
+}
+/******************************************************************************/
+
+static void notepad_encode(const fpm_fingerprint_meta_t *const i_meta,
+                           uint8_t o_buf[2])
+{
+  uint16_t word = (uint16_t)(((uint16_t)(i_meta->function_code & 0x1Fu) << 11)
+                           | ((uint16_t)(i_meta->finger_id     & 0x0Fu) <<  7)
+                           | ((uint16_t)(i_meta->uuid          & 0x7Fu) <<  0));
+  o_buf[0] = (uint8_t)((word >> 8) & 0xFFu);
+  o_buf[1] = (uint8_t)((word >> 0) & 0xFFu);
+}
+/******************************************************************************/
+
+static void notepad_decode(const uint8_t i_buf[2],
+                           fpm_fingerprint_meta_t *const o_meta)
+{
+  uint16_t word       = (uint16_t)(((uint16_t)i_buf[0] << 8) | i_buf[1]);
+  o_meta->function_code = (uint8_t)((word >> 11) & 0x1Fu);
+  o_meta->finger_id     = (uint8_t)((word >>  7) & 0x0Fu);
+  o_meta->uuid          = (uint8_t)((word >>  0) & 0x7Fu);
+}
+/******************************************************************************/
+
+static fpm_RC_t notepad_clear_id(uint16_t i_id)
+{
+  fpm_RC_t res      = FPM_RC_ERROR;
+  uint8_t  page     = (uint8_t)(i_id / SD_R503_IDS_PER_PAGE);
+  uint8_t  offset   = (uint8_t)((i_id % SD_R503_IDS_PER_PAGE) * 2u);
+  uint8_t  buf[SD_R503_NOTEPAD_PAGE_SZ];
+
+  RETURN_ON_ERR(rc_map(r503_read_note_pad(page, buf, sizeof(buf))));
+  buf[offset]     = 0x00u;
+  buf[offset + 1] = 0x00u;
+  RETURN_ON_ERR(rc_map(r503_write_note_pad(page, buf, sizeof(buf))));
+  return FPM_RC_OK;
+}
+/******************************************************************************/
+
+static fpm_RC_t notepad_write_id(uint16_t i_id,
+                                 const fpm_fingerprint_meta_t *const i_meta)
+{
+  fpm_RC_t res    = FPM_RC_ERROR;
+  uint8_t  page   = (uint8_t)(i_id / SD_R503_IDS_PER_PAGE);
+  uint8_t  offset = (uint8_t)((i_id % SD_R503_IDS_PER_PAGE) * 2u);
+  uint8_t  buf[SD_R503_NOTEPAD_PAGE_SZ];
+
+  RETURN_ON_ERR(rc_map(r503_read_note_pad(page, buf, sizeof(buf))));
+  notepad_encode(i_meta, &buf[offset]);
+  RETURN_ON_ERR(rc_map(r503_write_note_pad(page, buf, sizeof(buf))));
+  return FPM_RC_OK;
+}
+/******************************************************************************/
+
+static fpm_RC_t notepad_read_id(uint16_t i_id,
+                                fpm_fingerprint_meta_t *const o_meta)
+{
+  fpm_RC_t res    = FPM_RC_ERROR;
+  uint8_t  page   = (uint8_t)(i_id / SD_R503_IDS_PER_PAGE);
+  uint8_t  offset = (uint8_t)((i_id % SD_R503_IDS_PER_PAGE) * 2u);
+  uint8_t  buf[SD_R503_NOTEPAD_PAGE_SZ];
+
+  RETURN_ON_ERR(rc_map(r503_read_note_pad(page, buf, sizeof(buf))));
+  notepad_decode(&buf[offset], o_meta);
+  return FPM_RC_OK;
+}
+/******************************************************************************/
+
+static fpm_RC_t find_first_free_slot(uint16_t *const o_id)
+{
+  fpm_RC_t res = FPM_RC_ERROR;
+  uint8_t  index_buf[32];
+
+  /* Index table page 0 covers template slots 0–255 (one bit per slot) */
+  RETURN_ON_ERR(rc_map(r503_read_index_table(0, index_buf, sizeof(index_buf))));
+
+  for (uint8_t byte_idx = 0; byte_idx < 32u; byte_idx++)
+  {
+    for (uint8_t bit_idx = 0; bit_idx < 8u; bit_idx++)
+    {
+      if ((index_buf[byte_idx] & (1u << bit_idx)) == 0u)
+      {
+        *o_id = (uint16_t)((uint16_t)byte_idx * 8u + bit_idx);
+        return FPM_RC_OK;
+      }
+    }
+  }
+  return FPM_RC_ERROR; /* all 256 slots occupied */
 }
 /******************************************************************************/
 
@@ -264,14 +370,14 @@ fpm_RC_t sd_enroll_scan(uint8_t i_scan_num)
 
 fpm_RC_t sd_enroll_commit(uint16_t *const o_id)
 {
-  fpm_RC_t res          = FPM_RC_ERROR;
-  uint16_t template_num = 0;
+  fpm_RC_t res = FPM_RC_ERROR;
+  uint16_t id  = 0;
 
   RETURN_ON_ERR(rc_map(r503_generate_template()));
-  RETURN_ON_ERR(rc_map(r503_read_template_num(&template_num)));
-  RETURN_ON_ERR(rc_map(r503_store_template(template_num, R503_CHAR_BUF_ID_1)));
+  RETURN_ON_ERR(find_first_free_slot(&id));
+  RETURN_ON_ERR(rc_map(r503_store_template(id, R503_CHAR_BUF_ID_1)));
 
-  *o_id = template_num;
+  *o_id = id;
   return FPM_RC_OK;
 }
 /******************************************************************************/
@@ -294,20 +400,135 @@ fpm_RC_t sd_scan_fingerprint(uint16_t *const o_id, uint16_t *const o_score)
 }
 /******************************************************************************/
 
+fpm_RC_t sd_write_fingerprint_meta(uint16_t i_id,
+                                 const fpm_fingerprint_meta_t *const i_meta)
+{
+  return notepad_write_id(i_id, i_meta);
+}
+/******************************************************************************/
+
+fpm_RC_t sd_read_fingerprint_meta(uint16_t i_id,
+                                fpm_fingerprint_meta_t *const o_meta)
+{
+  return notepad_read_id(i_id, o_meta);
+}
+/******************************************************************************/
+
+fpm_RC_t sd_list_fingerprints(fpm_fingerprint_entry_t *const o_entries,
+                            uint16_t i_max_entries,
+                            uint16_t *const o_count)
+{
+  fpm_RC_t res     = FPM_RC_ERROR;
+  uint16_t found   = 0;
+  uint8_t  index_buf[32];
+  uint8_t  notepad[SD_R503_NOTEPAD_PAGE_CNT][SD_R503_NOTEPAD_PAGE_SZ];
+
+  RETURN_ON_ERR(rc_map(r503_read_index_table(0, index_buf, sizeof(index_buf))));
+
+  for (uint8_t page = 0; page < SD_R503_NOTEPAD_PAGE_CNT; page++)
+  {
+    RETURN_ON_ERR(rc_map(r503_read_note_pad(page, notepad[page], SD_R503_NOTEPAD_PAGE_SZ)));
+  }
+
+  for (uint16_t id = 0; id < 256u && found < i_max_entries; id++)
+  {
+    if ((index_buf[id / 8u] & (1u << (id % 8u))) == 0u)
+    {
+      continue; /* slot not occupied */
+    }
+
+    uint8_t page   = (uint8_t)(id / SD_R503_IDS_PER_PAGE);
+    uint8_t offset = (uint8_t)((id % SD_R503_IDS_PER_PAGE) * 2u);
+
+    o_entries[found].id = id;
+    if (notepad[page][offset] != 0x00u || notepad[page][offset + 1u] != 0x00u)
+    {
+      notepad_decode(&notepad[page][offset], &o_entries[found].meta);
+    }
+    else
+    {
+      o_entries[found].meta = (fpm_fingerprint_meta_t){0};
+    }
+    found++;
+  }
+
+  *o_count = found;
+  return FPM_RC_OK;
+}
+/******************************************************************************/
+
 fpm_RC_t sd_delete_fingerprint(uint16_t i_id)
 {
-  return rc_map(r503_delete_template(i_id, 1));
+  fpm_RC_t res = FPM_RC_ERROR;
+
+  RETURN_ON_ERR(rc_map(r503_delete_template(i_id, 1)));
+
+  /* clear the notepad entry if the ID is within the covered range */
+  if (i_id <= SD_R503_NOTEPAD_MAX_ID)
+  {
+    RETURN_ON_ERR(notepad_clear_id(i_id));
+  }
+  return FPM_RC_OK;
 }
 /******************************************************************************/
 
 fpm_RC_t sd_delete_all_fingerprints(void)
 {
+  fpm_RC_t  res      = FPM_RC_ERROR;
   r503_RC_t r503_res = r503_delete_all_templates();
   if (r503_res == R503_RC_ERROR)
   {
     return FPM_RC_ERR_SENSOR;
   }
-  return rc_map(r503_res);
+  res = rc_map(r503_res);
+  if (res != FPM_RC_OK)
+  {
+    return res;
+  }
+
+  /* clear all notepad pages */
+  static const uint8_t zero_page[SD_R503_NOTEPAD_PAGE_SZ] = {0};
+  for (uint8_t page = 0; page < SD_R503_NOTEPAD_PAGE_CNT; page++)
+  {
+    RETURN_ON_ERR(rc_map(r503_write_note_pad(page, zero_page,
+                                             sizeof(zero_page))));
+  }
+  return FPM_RC_OK;
+}
+/******************************************************************************/
+
+fpm_RC_t sd_delete_by_uuid(uint8_t i_uuid)
+{
+  fpm_RC_t res = FPM_RC_ERROR;
+  uint8_t  buf[SD_R503_NOTEPAD_PAGE_SZ];
+
+  for (uint8_t page = 0; page < SD_R503_NOTEPAD_PAGE_CNT; page++)
+  {
+    RETURN_ON_ERR(rc_map(r503_read_note_pad(page, buf, sizeof(buf))));
+
+    for (uint8_t slot = 0; slot < SD_R503_IDS_PER_PAGE; slot++)
+    {
+      uint8_t  offset = (uint8_t)(slot * 2u);
+      uint16_t word   = (uint16_t)(((uint16_t)buf[offset] << 8) | buf[offset + 1]);
+      if (word == 0x0000u)
+      {
+        continue;
+      }
+      if ((uint8_t)(word & 0x7Fu) != i_uuid)
+      {
+        continue;
+      }
+
+      uint16_t template_id = (uint16_t)((uint16_t)page * SD_R503_IDS_PER_PAGE + slot);
+      RETURN_ON_ERR(rc_map(r503_delete_template(template_id, 1)));
+      buf[offset]     = 0x00u;
+      buf[offset + 1] = 0x00u;
+    }
+
+    /* write back the page (with any cleared entries) */
+    RETURN_ON_ERR(rc_map(r503_write_note_pad(page, buf, sizeof(buf))));
+  }
+  return FPM_RC_OK;
 }
 /******************************************************************************/
 
