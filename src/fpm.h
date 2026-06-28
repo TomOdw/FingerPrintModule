@@ -152,6 +152,7 @@ typedef enum
   FPM_LED_ERROR_3,         /**< Error blink code 3: 3 × (500 ms on / 500 ms off), then off */
   FPM_LED_ERROR_4,         /**< Error blink code 4: 4 × (500 ms on / 500 ms off), then off */
   FPM_LED_ERROR_5,         /**< Error blink code 5: 5 × (500 ms on / 500 ms off), then off */
+  FPM_LED_DIAG_0,          /**< Diagnostic state 0 */
   FPM_LED_DIAG_1,          /**< Diagnostic state 1 */
   FPM_LED_DIAG_2,          /**< Diagnostic state 2 */
 } fpm_led_state_t;

@@ -76,6 +76,7 @@ typedef enum
   R503_LED_MODE_BLINK_RED_3,     /**< Red blink x3: 500 ms on / 500 ms off, then off */
   R503_LED_MODE_BLINK_RED_4,     /**< Red blink x4: 500 ms on / 500 ms off, then off */
   R503_LED_MODE_BLINK_RED_5,     /**< Red blink x5: 500 ms on / 500 ms off, then off */
+  R503_LED_MODE_SOLID_PURPLE,    /**< Solid purple — diagnostic state 0 */
   R503_LED_MODE_FLASH_PURPLE,    /**< Purple flash — diagnostic state 1 */
   R503_LED_MODE_BREATH_PURPLE,   /**< Purple slow breathing — diagnostic state 2 */
   R503_LED_MODE_COUNT,
@@ -121,6 +122,7 @@ static const r503_led_params_t s_led_params[R503_LED_MODE_COUNT] = {
   [R503_LED_MODE_BLINK_RED_3]     = { R503_LED_CMD_FLASH,  150, R503_LED_COLOR_RED,    3 },
   [R503_LED_MODE_BLINK_RED_4]     = { R503_LED_CMD_FLASH,  150, R503_LED_COLOR_RED,    4 },
   [R503_LED_MODE_BLINK_RED_5]     = { R503_LED_CMD_FLASH,  150, R503_LED_COLOR_RED,    5 },
+  [R503_LED_MODE_SOLID_PURPLE]    = { R503_LED_CMD_ON,       0, R503_LED_COLOR_PURPLE, 0 },
   [R503_LED_MODE_FLASH_PURPLE]    = { R503_LED_CMD_FLASH,  100, R503_LED_COLOR_PURPLE, 0 },
   [R503_LED_MODE_BREATH_PURPLE]   = { R503_LED_CMD_BREATH, 100, R503_LED_COLOR_PURPLE, 0 },
 };
@@ -145,6 +147,7 @@ static const r503_led_mode_t s_led_state_map[] = {
   [FPM_LED_ERROR_3]         = R503_LED_MODE_BLINK_RED_3,
   [FPM_LED_ERROR_4]         = R503_LED_MODE_BLINK_RED_4,
   [FPM_LED_ERROR_5]         = R503_LED_MODE_BLINK_RED_5,
+  [FPM_LED_DIAG_0]          = R503_LED_MODE_SOLID_PURPLE,
   [FPM_LED_DIAG_1]          = R503_LED_MODE_FLASH_PURPLE,
   [FPM_LED_DIAG_2]          = R503_LED_MODE_BREATH_PURPLE,
 };
